@@ -20,11 +20,28 @@ delivery mechanism for the text the judge compares.
 
 Before writing anything, it validates the line against the competition gate
 (1–120 characters, single line, no control characters, no leading/trailing
-whitespace, ends with sentence punctuation). It then writes atomically —
-temp file + fsync + rename — so a crash can never leave a half-written entry,
-and reads the file back to byte-verify it matches the expected line. Any
-failure exits non-zero with a message on stderr instead of silently
-producing the wrong text.
+whitespace, ends with sentence punctuation). It then writes the file
+directly — plain open/write/close — and reads the file back to byte-verify
+it matches the expected line. Any failure exits non-zero with a message on
+stderr instead of silently producing the wrong text.
+
+## Fix: direct write instead of temp file + rename (2026-11-30)
+
+Submission `01a22d30` was REJECTED by the server on check `run_completes`:
+"the program's output folder broke one of the grader's rules for outputs".
+Root cause: the previous revision wrote via `tempfile.mkstemp()` +
+`os.replace()`. `mkstemp()` creates its temp file with mode `0600`, and the
+rename carries that mode onto the final file — so `/output/entry.txt` ended
+up mode `0600` owned by the program user, and the grader/scorer, reading as
+a different user, could not read it. The fix writes directly to
+`/output/entry.txt`, so the file is created with the default mode (`0644`
+under a normal umask), plus an explicit `chmod 0644` after the write so it
+stays world-readable even under a restrictive umask (verified: a plain write
+under this VM's umask `0007` came out `0660`, which would still have failed
+the grader). The entry line itself is
+unchanged (still 96 characters, same SHA-256). Verified locally by running
+as user `nobody` into a fresh root-owned mode-`0777` directory and reading
+the result back as a different user.
 
 The output path defaults to `/output/entry.txt` and can be overridden for
 local testing with the `MAKEFUN_OUTPUT_PATH` environment variable.
